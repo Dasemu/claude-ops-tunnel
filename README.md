@@ -1,12 +1,12 @@
 # claude-ops-tunnel
 
 SSH access to production servers from Claude cloud sessions, using SSH over
-WebSocket ([wstunnel](https://github.com/erebe/wstunnel)) behind nginx and
-Cloudflare. Generic: any application, several servers per environment.
+WebSocket ([wstunnel](https://github.com/erebe/wstunnel)) behind nginx or Caddy
+and Cloudflare. Generic: any application, several servers per environment.
 
 ```
 Claude session ── ssh lex-prod ──> wstunnel client (127.0.0.1:2201)
-   ── wss://DOMAIN/<secret path>/ ──> Cloudflare ──> nginx location
+   ── wss://DOMAIN/<secret path>/ ──> Cloudflare ──> nginx location / Caddy handle
    ──> wstunnel server (127.0.0.1:LOCAL_PORT) ──> sshd (127.0.0.1:22)
 ```
 
@@ -28,7 +28,8 @@ This repository contains no secrets. Secrets live on the server
 ## Requirements
 
 Server: Debian or Ubuntu (systemd), OpenSSH with `Include /etc/ssh/sshd_config.d/*.conf`,
-nginx serving the domain on 443 (proxied by Cloudflare with WebSockets enabled),
+nginx or Caddy (2.5 or later) serving the domain on 443 (proxied by Cloudflare with
+WebSockets enabled),
 `curl`, `openssl`, `ssh-keygen`, `ssh-keyscan`, `visudo`, `ss`, run as root.
 
 Claude environment: network access to `DOMAIN` (add it to the environment's
@@ -47,7 +48,9 @@ Create `/etc/claude-ops/<target>.conf` (see [`examples/lex-asturias.conf`](examp
 | Key | Meaning |
 | --- | --- |
 | `DOMAIN` | public domain (behind Cloudflare) |
-| `NGINX_SITE` | nginx file holding the 443 `server` block of `DOMAIN` |
+| `NGINX_SITE` | nginx: file holding the 443 `server` block of `DOMAIN` |
+| `CADDY_SITE` | Caddy: Caddyfile (or imported file) holding the site block of `DOMAIN`; set this instead of `NGINX_SITE` |
+| `CADDY_CONFIG` | Caddy: main Caddyfile used by `caddy validate` (default `/etc/caddy/Caddyfile`) |
 | `OPS_USER` | SSH user (default `claude-ops`), may be shared by targets on the same server |
 | `PERMISSIONS` | `minimal` or `root` |
 | `APP_USER` | `minimal` only: user to run application commands as |
@@ -64,9 +67,19 @@ sudo /opt/claude-ops-tunnel/server/install.sh status lex-prod
 generates the secret path and an ed25519 key, installs `wstunnel@<target>.service`
 (hardened, `DynamicUser`, listens on `127.0.0.1:LOCAL_PORT`, path read from a 0600
 `EnvironmentFile`), adds the `location` between `# BEGIN/END claude-ops <target>`
-markers (`nginx -t` or restore), creates `OPS_USER` with a `from="127.0.0.1,::1"`
+markers (`nginx -t` or restore; with Caddy, a `handle /<path>/*` block with
+`reverse_proxy` in the site block of `DOMAIN`, `caddy validate` or restore, then
+`systemctl reload caddy`), creates `OPS_USER` with a `from="127.0.0.1,::1"`
 key, installs sudoers (`visudo -c` first) and an sshd drop-in (`sshd -t` or restore).
 Existing `AllowUsers`/`AllowGroups` are extended with `OPS_USER`, never created.
+
+With Caddy, the site block of `DOMAIN` must use braces (`example.org {`; several
+addresses such as `www.example.org, example.org {` are fine, `http://` ones are
+skipped). The block is inserted right after its opening line; Caddy orders
+directives itself, so `handle` runs before the site's own `reverse_proxy` or
+`file_server`. Directives Caddy runs before `handle` (`basic_auth`, `redir`,
+`rewrite`, ...) also apply to the tunnel path: keep them on other matchers. See
+[`examples/caddy.conf`](examples/caddy.conf).
 
 ## Connect the Claude environment
 
@@ -153,7 +166,7 @@ To change the secret path, delete `/var/lib/claude-ops/<target>/tunnel-path`, ru
 sudo /opt/claude-ops-tunnel/server/install.sh teardown lex-prod
 ```
 
-Removes the unit instance, the nginx location, the `authorized_keys` line, sudoers
+Removes the unit instance, the nginx location or Caddy block, the `authorized_keys` line, sudoers
 and state of the target. When no target uses `OPS_USER` the user is deleted; when no
 target is left, the sshd drop-in, unit template and wstunnel binary are deleted too.
 `/etc/claude-ops/<target>.conf` is kept. Backups of edited files are in
@@ -163,7 +176,7 @@ Remove the `OPS_*` variables and the hook from the Claude side.
 ## Migrating a manual install (`adopt`)
 
 For a hand-made setup (`/etc/systemd/system/wstunnel.service`, unmarked nginx
-location, `/etc/sudoers.d/claude-ops`, state in `/root/claude-ops/` with
+location or Caddy directive, `/etc/sudoers.d/claude-ops`, state in `/root/claude-ops/` with
 `tunnel-path`, `claude-ops-key`, `known_host`; override with `ADOPT_FROM=<dir>`):
 
 ```bash
@@ -192,8 +205,9 @@ it was ever exposed.
   rejected on the public address. Password and keyboard-interactive logins are
   disabled for `OPS_USER`.
 - The path is a second factor against scanning, not a secret against the server's
-  admins: it is in the nginx site file. `access_log off` keeps it out of nginx logs;
-  check Cloudflare logging if you need it gone there too.
+  admins: it is in the nginx/Caddy site file. `access_log off` (nginx) and `log_skip`
+  (`skip_log` before Caddy 2.8) keep it out of the access logs; check Cloudflare
+  logging if you need it gone there too.
 - **Do not use network secrets** for these domains (see above). TLS is verified by the
   wstunnel client and the host key is pinned through `HostKeyAlias`.
 - wstunnel only forwards to `SSH_TARGET` (`--restrict-to`) and only on the secret path.
