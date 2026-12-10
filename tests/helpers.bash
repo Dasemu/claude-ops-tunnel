@@ -67,3 +67,40 @@ state() { echo "${CLAUDE_OPS_ROOT}/var/lib/claude-ops/$1"; }
 site() { echo "${CLAUDE_OPS_ROOT}/etc/nginx/sites-available/lex-asturias"; }
 akeys() { echo "${CLAUDE_OPS_ROOT}/home/claude-ops/.ssh/authorized_keys"; }
 mode_of() { stat -c '%a' "$1"; }
+
+write_caddyfile() { # <file> <domain>
+  cat >"$1" <<SITE
+{
+	email admin@example.org
+}
+
+(common) {
+	encode gzip
+}
+
+http://$2 {
+	redir https://{host}{uri}
+}
+
+www.$2, https://$2:443 {
+	import common
+	@api path /api/*
+	reverse_proxy @api 127.0.0.1:3000
+	file_server {
+		root /srv
+	}
+}
+
+other.example.org {
+	respond "other"
+}
+SITE
+}
+
+# Switch the lex-prod target to Caddy.
+caddy_setup() {
+  mkdir -p "${R}/etc/caddy"
+  write_caddyfile "${R}/etc/caddy/Caddyfile" lex-asturias.skycloud.es
+  sed -i 's|^NGINX_SITE=.*|CADDY_SITE=/etc/caddy/Caddyfile|' "${R}/etc/claude-ops/lex-prod.conf"
+}
+caddyfile() { echo "${CLAUDE_OPS_ROOT}/etc/caddy/Caddyfile"; }

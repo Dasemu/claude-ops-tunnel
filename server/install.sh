@@ -43,7 +43,7 @@ Subcommands:
   setup       install or update everything for <target>
   print-env   print the Claude environment variables for <target>
   rotate-key  replace the SSH key of <target> and print the new variables
-  status      check service, nginx location, end-to-end tunnel and key scope
+  status      check service, nginx/caddy block, end-to-end tunnel and key scope
   teardown    remove everything installed for <target>
   adopt       migrate a manual installation to this layout (keeps path and key)
 
@@ -64,7 +64,8 @@ require_root() {
 load_config() {
   local target="$1" file="${ETC_DIR}/${1}.conf" line key value
   [[ -f ${file} ]] || die "missing config ${file} (see examples/)"
-  DOMAIN="" NGINX_SITE="" OPS_USER="claude-ops" PERMISSIONS="minimal"
+  DOMAIN="" NGINX_SITE="" CADDY_SITE="" CADDY_CONFIG="/etc/caddy/Caddyfile"
+  OPS_USER="claude-ops" PERMISSIONS="minimal"
   APP_USER="" SERVICE_GLOB="" LOCAL_PORT="" SSH_TARGET="127.0.0.1:22"
   while IFS= read -r line || [[ -n ${line} ]]; do
     line="${line%%#*}"
@@ -77,14 +78,19 @@ load_config() {
     value="${value%\"}"; value="${value#\"}"
     value="${value%\'}"; value="${value#\'}"
     case "${key}" in
-      DOMAIN | NGINX_SITE | OPS_USER | PERMISSIONS | APP_USER | SERVICE_GLOB | LOCAL_PORT | SSH_TARGET)
+      DOMAIN | NGINX_SITE | CADDY_SITE | CADDY_CONFIG | OPS_USER | PERMISSIONS | APP_USER | SERVICE_GLOB | LOCAL_PORT | SSH_TARGET)
         printf -v "${key}" '%s' "${value}" ;;
       *) die "${file}: unknown key ${key}" ;;
     esac
   done <"${file}"
   validate_config "${target}"
   STATE="${STATE_BASE}/${target}"
-  NGINX_SITE_PATH="${ROOT}${NGINX_SITE}"
+  if [[ -n ${NGINX_SITE} ]]; then
+    WEB_SERVER=nginx SITE="${NGINX_SITE}"
+  else
+    WEB_SERVER=caddy SITE="${CADDY_SITE}"
+  fi
+  SITE_PATH="${ROOT}${SITE}"
 }
 
 validate_target_name() {
@@ -94,7 +100,14 @@ validate_target_name() {
 validate_config() {
   local target="$1"
   [[ ${DOMAIN} =~ ^[A-Za-z0-9.-]+$ ]] || die "DOMAIN is missing or invalid"
-  [[ ${NGINX_SITE} == /* ]] || die "NGINX_SITE must be an absolute path"
+  if [[ -n ${NGINX_SITE} && -n ${CADDY_SITE} ]]; then
+    die "set NGINX_SITE or CADDY_SITE, not both"
+  elif [[ -n ${CADDY_SITE} ]]; then
+    [[ ${CADDY_SITE} == /* ]] || die "CADDY_SITE must be an absolute path"
+    [[ ${CADDY_CONFIG} == /* ]] || die "CADDY_CONFIG must be an absolute path"
+  else
+    [[ ${NGINX_SITE} == /* ]] || die "NGINX_SITE (or CADDY_SITE) must be an absolute path"
+  fi
   [[ ${OPS_USER} =~ ^[a-z_][a-z0-9_-]*$ ]] || die "OPS_USER is invalid"
   if [[ ! ${LOCAL_PORT} =~ ^[0-9]+$ ]] || ((LOCAL_PORT < 1 || LOCAL_PORT > 65535)); then
     die "LOCAL_PORT is missing or invalid"
@@ -485,61 +498,163 @@ END {
   for (i = e + 1; i <= n; i++) print line[i]
 }'
 
+# Removes the marked block of the target (nginx and caddy).
 # shellcheck disable=SC2016 # awk program, not shell
-NGINX_REMOVE_AWK='
+SITE_REMOVE_AWK='
 { l = $0; gsub(/^[ \t]+|[ \t]+$/, "", l) }
 l == "# BEGIN claude-ops " target { skip = 1; next }
 skip && l == "# END claude-ops " target { skip = 0; next }
 !skip { print }'
 
-# apply_nginx_site <new-content-file>: backup, nginx -t, reload or restore.
-apply_nginx_site() {
+# --- caddy -------------------------------------------------------------------
+
+# Rewrites the site file so it contains exactly one marked block for the target.
+# Order: replace the marked block; else replace an unmarked directive (line or
+# block) for "/<path>/"; else insert right after the opening line of the site
+# block whose addresses include DOMAIN. Caddy sorts directives itself, so the
+# position inside the site block does not matter.
+# shellcheck disable=SC2016 # awk program, not shell
+CADDY_AWK='
+function strip(s) { sub(/(^|[ \t])#.*/, "", s); return s }
+function braces(s,   t, o, c) {
+  s = strip(s); t = s
+  o = gsub(/\{/, "", t); t = s; c = gsub(/\}/, "", t)
+  return o - c
+}
+function has_domain(l,   n, a, k, tok) {
+  sub(/\{[ \t]*$/, "", l)
+  n = split(l, a, /[ \t,]+/)
+  for (k = 1; k <= n; k++) {
+    tok = a[k]
+    if (tok == "" || tok ~ /^http:\/\//) continue
+    sub(/^https:\/\//, "", tok); sub(/\/.*$/, "", tok); sub(/:443$/, "", tok)
+    if (tok == domain) return 1
+  }
+  return 0
+}
+FNR == NR { block[++nb] = $0; next }
+{ line[++n] = $0 }
+END {
+  begin = "# BEGIN claude-ops " target; end_ = "# END claude-ops " target
+  s = 0; e = 0
+  for (i = 1; i <= n; i++) {
+    l = line[i]; gsub(/^[ \t]+|[ \t]+$/, "", l)
+    if (l == begin) s = i
+    if (s && !e && i >= s && l == end_) e = i
+  }
+  if (s && !e) { print "unterminated marker block" > "/dev/stderr"; exit 3 }
+  if (!s && path != "") {
+    for (i = 1; i <= n; i++) {
+      if (index(strip(line[i]), "/" path "/")) {
+        d = 0
+        for (j = i; j <= n; j++) { d += braces(line[j]); if (d <= 0) break }
+        s = i; e = j; break
+      }
+    }
+  }
+  if (!s) {
+    depth = 0; at = 0
+    for (i = 1; i <= n && !at; i++) {
+      l = strip(line[i]); gsub(/^[ \t]+|[ \t]+$/, "", l)
+      if (depth == 0 && l ~ /\{$/ && l != "{" && l !~ /^\(/ && has_domain(l)) at = i
+      depth += braces(line[i])
+    }
+    if (!at) { print "no site block for " domain " (addresses must be followed by {)" > "/dev/stderr"; exit 4 }
+    for (i = 1; i <= at; i++) print line[i]
+    for (b = 1; b <= nb; b++) print block[b]
+    for (i = at + 1; i <= n; i++) print line[i]
+    exit 0
+  }
+  for (i = 1; i < s; i++) print line[i]
+  for (b = 1; b <= nb; b++) print block[b]
+  for (i = e + 1; i <= n; i++) print line[i]
+}'
+
+# Caddy 2.8 renamed skip_log to log_skip.
+caddy_log_skip() {
+  local minor
+  minor="$(caddy version 2>/dev/null | sed -n 's/^v\{0,1\}2\.\([0-9]*\)\..*/\1/p')"
+  if [[ -n ${minor} ]] && ((minor < 8)); then echo skip_log; else echo log_skip; fi
+}
+
+# --- web server (nginx or caddy) ---------------------------------------------
+
+# check_site: validate the full web server configuration.
+check_site() {
+  case "${WEB_SERVER}" in
+    nginx) nginx -t ;;
+    caddy) caddy validate --config "${CADDY_CONFIG}" --adapter caddyfile ;;
+  esac
+}
+
+check_site_label() {
+  if [[ ${WEB_SERVER} == nginx ]]; then echo "nginx -t"; else echo "caddy validate"; fi
+}
+
+# apply_site <new-content-file>: backup, validate, reload or restore.
+apply_site() {
   local new="$1" old
-  if cmp -s "${new}" "${NGINX_SITE_PATH}"; then
+  if cmp -s "${new}" "${SITE_PATH}"; then
     rm -f "${new}"
     return 1
   fi
-  backup_file "${NGINX_SITE_PATH}"
+  backup_file "${SITE_PATH}"
   old="$(mktemp)"
-  cp -p "${NGINX_SITE_PATH}" "${old}"
-  cat "${new}" >"${NGINX_SITE_PATH}"
+  cp -p "${SITE_PATH}" "${old}"
+  cat "${new}" >"${SITE_PATH}"
   rm -f "${new}"
   local out
-  if ! out="$(nginx -t 2>&1)"; then
+  if ! out="$(check_site 2>&1)"; then
     printf '%s\n' "${out}" >&2
-    cat "${old}" >"${NGINX_SITE_PATH}"
+    cat "${old}" >"${SITE_PATH}"
     rm -f "${old}"
-    die "nginx -t failed; ${NGINX_SITE} restored"
+    die "$(check_site_label) failed; ${SITE} restored"
   fi
   rm -f "${old}"
-  systemctl reload nginx
+  systemctl reload "${WEB_SERVER}"
   return 0
 }
 
-ensure_nginx() {
-  [[ -f ${NGINX_SITE_PATH} ]] || die "NGINX_SITE ${NGINX_SITE} does not exist"
-  local block new
+ensure_site() {
+  [[ -f ${SITE_PATH} ]] || die "${WEB_SERVER^^}_SITE ${SITE} does not exist"
+  local block new program
   block="$(mktemp)"
   new="$(mktemp)"
-  render_template nginx-location.conf "TARGET=${TARGET}" "TUNNEL_PATH=$(tunnel_path)" \
-    "LOCAL_PORT=${LOCAL_PORT}" >"${block}"
+  if [[ ${WEB_SERVER} == nginx ]]; then
+    program="${NGINX_AWK}"
+    render_template nginx-location.conf "TARGET=${TARGET}" "TUNNEL_PATH=$(tunnel_path)" \
+      "LOCAL_PORT=${LOCAL_PORT}" >"${block}"
+  else
+    program="${CADDY_AWK}"
+    render_template caddy-handle.caddy "TARGET=${TARGET}" "TUNNEL_PATH=$(tunnel_path)" \
+      "LOCAL_PORT=${LOCAL_PORT}" "LOG_SKIP=$(caddy_log_skip)" >"${block}"
+  fi
   awk -v target="${TARGET}" -v path="$(tunnel_path)" -v domain="${DOMAIN}" \
-    "${NGINX_AWK}" "${block}" "${NGINX_SITE_PATH}" >"${new}" ||
-    { rm -f "${block}" "${new}"; die "cannot place the location block in ${NGINX_SITE}"; }
+    "${program}" "${block}" "${SITE_PATH}" >"${new}" ||
+    { rm -f "${block}" "${new}"; die "cannot place the ${WEB_SERVER} block in ${SITE}"; }
   rm -f "${block}"
-  if apply_nginx_site "${new}"; then
-    log "nginx location for ${TARGET} installed in ${NGINX_SITE}"
+  if apply_site "${new}"; then
+    log "${WEB_SERVER} block for ${TARGET} installed in ${SITE}"
   fi
 }
 
-remove_nginx() {
-  [[ -f ${NGINX_SITE_PATH} ]] || return 0
+remove_site() {
+  [[ -f ${SITE_PATH} ]] || return 0
   local new
   new="$(mktemp)"
-  awk -v target="${TARGET}" "${NGINX_REMOVE_AWK}" "${NGINX_SITE_PATH}" >"${new}"
-  if apply_nginx_site "${new}"; then
-    log "nginx location for ${TARGET} removed from ${NGINX_SITE}"
+  awk -v target="${TARGET}" "${SITE_REMOVE_AWK}" "${SITE_PATH}" >"${new}"
+  if apply_site "${new}"; then
+    log "${WEB_SERVER} block for ${TARGET} removed from ${SITE}"
   fi
+}
+
+# site_has_block: the marked block for the target routes the tunnel path.
+site_has_block() {
+  local path="$1" route
+  [[ -f ${SITE_PATH} && -n ${path} ]] || return 1
+  grep -q "# BEGIN claude-ops ${TARGET}\$" "${SITE_PATH}" || return 1
+  if [[ ${WEB_SERVER} == nginx ]]; then route="location /${path}/"; else route="handle /${path}/*"; fi
+  grep -qF "${route}" "${SITE_PATH}"
 }
 
 # --- subcommands -------------------------------------------------------------
@@ -557,7 +672,7 @@ cmd_setup() {
   ensure_sshd
   ensure_known_host
   ensure_service
-  ensure_nginx
+  ensure_site
   log "setup of ${TARGET} done. Next: $0 print-env ${TARGET}"
 }
 
@@ -649,11 +764,10 @@ cmd_status() {
   fi
 
   path="$(tunnel_path 2>/dev/null || true)"
-  if [[ -f ${NGINX_SITE_PATH} ]] && grep -q "# BEGIN claude-ops ${TARGET}\$" "${NGINX_SITE_PATH}" &&
-    [[ -n ${path} ]] && grep -qF "location /${path}/" "${NGINX_SITE_PATH}"; then
-    ok "nginx location present in ${NGINX_SITE}"
+  if site_has_block "${path}"; then
+    ok "${WEB_SERVER} block present in ${SITE}"
   else
-    fail "nginx location missing in ${NGINX_SITE}"
+    fail "${WEB_SERVER} block missing in ${SITE}"
   fi
 
   if [[ -n ${path} && -s ${STATE}/key ]] && tunnel_ssh "wss://${DOMAIN}:443" "${path}"; then
@@ -687,7 +801,7 @@ cmd_teardown() {
   # The state directory is deleted; keep config backups outside it.
   BACKUP_DIR="${STATE_BASE}/.removed/${TARGET}-${TS}"
   systemctl disable --now "${unit}" >/dev/null 2>&1 || true
-  remove_nginx
+  remove_site
   remove_authorized_key
   rm -f "$(sudoers_file)"
   rm -rf "${STATE}"
@@ -770,7 +884,7 @@ cmd_adopt() {
   ensure_sshd
   ensure_known_host
   adopt_switch_service
-  ensure_nginx
+  ensure_site
   if [[ -d ${LEGACY_DIR} ]]; then
     mkdir -p "${STATE}/backups"
     mv "${LEGACY_DIR}" "${STATE}/backups/legacy-${TS}"
