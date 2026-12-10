@@ -1,0 +1,42 @@
+# Managed by claude-ops-tunnel (server/install.sh). Do not edit.
+# One instance per target: wstunnel@<target>.service
+# The secret upgrade path is read from the EnvironmentFile
+# (WSTUNNEL_RESTRICT_HTTP_UPGRADE_PATH_PREFIX), so it never appears in the
+# unit or in the process list.
+[Unit]
+Description=wstunnel server for claude-ops target %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/var/lib/claude-ops/%i/wstunnel.env
+ExecStart=/usr/local/bin/wstunnel server --restrict-to ${SSH_TARGET} ws://127.0.0.1:${LOCAL_PORT}
+Environment=RUST_LOG=warn
+Restart=always
+RestartSec=2
+
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

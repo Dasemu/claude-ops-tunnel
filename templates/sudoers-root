@@ -1,0 +1,3 @@
+# Managed by claude-ops-tunnel (server/install.sh), target @TARGET@. Do not edit.
+# PERMISSIONS=root: full root without password.
+@OPS_USER@ ALL=(ALL:ALL) NOPASSWD: ALL

@@ -1,0 +1,7 @@
+# Pinned wstunnel release used by server/install.sh and client/connect.sh.
+# sha256 of the release tarballs wstunnel_<version>_linux_<arch>.tar.gz
+# from https://github.com/erebe/wstunnel/releases
+# client/connect.sh embeds the same values; tests/version.bats keeps them in sync.
+WSTUNNEL_VERSION=11.1.0
+WSTUNNEL_SHA256_LINUX_AMD64=512edf4e7bb64fc133522220123514868fae75b5bae4124b53e396787276aa23
+WSTUNNEL_SHA256_LINUX_ARM64=148895f957a68be39e2b65d28c5f2065b9c58c4a0cfd48c560b2b3267f398464

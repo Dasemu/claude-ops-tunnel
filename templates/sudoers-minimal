@@ -1,0 +1,5 @@
+# Managed by claude-ops-tunnel (server/install.sh), target @TARGET@. Do not edit.
+# PERMISSIONS=minimal: run anything as the application user, and
+# start/restart/status the application's units as root.
+@OPS_USER@ ALL=(@APP_USER@) NOPASSWD: ALL
+@OPS_USER@ ALL=(root) NOPASSWD: /usr/bin/systemctl start @SERVICE_GLOB@, /usr/bin/systemctl restart @SERVICE_GLOB@, /usr/bin/systemctl status @SERVICE_GLOB@
