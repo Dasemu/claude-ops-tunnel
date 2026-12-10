@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# shellcheck source=/dev/null
+. "$(dirname "$0")/_log"
+case "$1" in
+  version) echo "${MOCK_CADDY_VERSION:-v2.8.4 h1:mock}" ;;
+  validate) [[ -n ${MOCK_CADDY_FAIL:-} ]] && { echo "Error: mock failure" >&2; exit 1; } ;;
+esac
+exit 0

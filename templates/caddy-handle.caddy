@@ -1,0 +1,9 @@
+	# BEGIN claude-ops @TARGET@
+	# Managed by claude-ops-tunnel (server/install.sh). Do not edit.
+	handle /@TUNNEL_PATH@/* {
+		@LOG_SKIP@
+		reverse_proxy 127.0.0.1:@LOCAL_PORT@ {
+			flush_interval -1
+		}
+	}
+	# END claude-ops @TARGET@

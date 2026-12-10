@@ -1,14 +1,16 @@
 # CLAUDE.md
 
 SSH access to production servers from Claude cloud sessions via SSH over
-WebSocket (wstunnel) behind nginx/Cloudflare. Pure bash, no secrets in the repo.
+WebSocket (wstunnel) behind nginx or Caddy and Cloudflare. Pure bash, no secrets in the repo.
 
 ## Layout
 - `server/install.sh <setup|print-env|rotate-key|status|teardown|adopt> <target>`: runs as root on the server.
 - `client/connect.sh [--install-only]`: runs in the cloud session (SessionStart hook).
-- `templates/`: unit, nginx location, sudoers, sshd drop-in (placeholders `@NAME@`).
+- `templates/`: unit, nginx location, Caddy handle, sudoers, sshd drop-in (placeholders `@NAME@`).
+- Web server: `NGINX_SITE` or `CADDY_SITE` in the target config selects nginx or Caddy;
+  both use the `# BEGIN/END claude-ops <target>` markers and validate-or-restore.
 - `VERSION_WSTUNNEL`: pinned wstunnel version + sha256; `client/connect.sh` embeds the same values.
-- `tests/`: bats suites; `tests/mocks/` fakes systemctl, nginx, sshd, visudo, ssh, wstunnel, etc.
+- `tests/`: bats suites; `tests/mocks/` fakes systemctl, nginx, caddy, sshd, visudo, ssh, wstunnel, etc.
 
 ## Commands
 ```bash
