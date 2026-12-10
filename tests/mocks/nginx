@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# shellcheck source=/dev/null
+. "$(dirname "$0")/_log"
+[[ $1 == -t ]] && { [[ -n ${MOCK_NGINX_FAIL:-} ]] && { echo "nginx: [emerg] mock failure" >&2; exit 1; }; }
+exit 0

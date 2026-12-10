@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# shellcheck source=/dev/null
+. "$(dirname "$0")/_log"
+printf '%s\n' "${MOCK_SS_OUTPUT:-LISTEN 0 4096 127.0.0.1:8090 0.0.0.0:*}"

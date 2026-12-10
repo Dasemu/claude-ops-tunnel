@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# shellcheck source=/dev/null
+. "$(dirname "$0")/_log"
+echo "# 127.0.0.1:22 SSH-2.0-OpenSSH_10.2"
+echo "127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMOCKHOSTKEYMOCKHOSTKEYMOCKHOSTKEY"

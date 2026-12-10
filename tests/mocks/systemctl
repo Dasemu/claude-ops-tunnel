@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# shellcheck source=/dev/null
+. "$(dirname "$0")/_log"
+case "$1" in
+  is-active) exit "${MOCK_SYSTEMCTL_ACTIVE:-0}" ;;
+  restart | start) [[ -n ${MOCK_SYSTEMCTL_START_FAIL:-} && $2 == *"${MOCK_SYSTEMCTL_START_FAIL}"* ]] && exit 1 ;;
+esac
+exit 0

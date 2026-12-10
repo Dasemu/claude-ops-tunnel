@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Mock wstunnel: "--version" and "client -L tcp://127.0.0.1:<port>:..." which
+# records argv and the upgrade path, then listens on <port>.
+# shellcheck source=/dev/null
+. "$(dirname "$0")/_log"
+if [[ $1 == --version ]]; then echo "wstunnel-cli 11.1.0"; exit 0; fi
+port=""
+for a in "$@"; do
+  [[ ${a} == tcp://127.0.0.1:* ]] && { port="${a#tcp://127.0.0.1:}"; port="${port%%:*}"; }
+done
+printf '%s\n' "$*" >"${MOCK_STATE:?}/argv-${port}"
+printf '%s' "${WSTUNNEL_HTTP_UPGRADE_PATH_PREFIX:-}" >"${MOCK_STATE}/tunnel-${port}"
+exec python3 -c '
+import socket, sys, time
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(8)
+time.sleep(60)' "${port}"

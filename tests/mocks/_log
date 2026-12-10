@@ -1,0 +1,3 @@
+# shellcheck shell=bash
+# Sourced by the mocks: append the invocation to MOCK_LOG.
+printf '%s %s\n' "$(basename "$0")" "$*" >>"${MOCK_LOG:?}"

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# shellcheck source=/dev/null
+. "$(dirname "$0")/_log"
+user="${*: -1}"
+grep -vx "${user}" "${MOCK_STATE:?}/users" >"${MOCK_STATE}/users.new" || true
+mv "${MOCK_STATE}/users.new" "${MOCK_STATE}/users"
+rm -rf "${CLAUDE_OPS_ROOT:?}/home/${user}"

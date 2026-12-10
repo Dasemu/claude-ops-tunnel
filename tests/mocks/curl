@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Writes MOCK_CURL_FILE to the -o destination, or fails.
+# shellcheck source=/dev/null
+. "$(dirname "$0")/_log"
+out=""
+while [[ $# -gt 0 ]]; do
+  [[ $1 == -o ]] && { out="$2"; shift; }
+  shift
+done
+[[ -n ${MOCK_CURL_FILE:-} && -n ${out} ]] || exit 22
+cp "${MOCK_CURL_FILE}" "${out}"

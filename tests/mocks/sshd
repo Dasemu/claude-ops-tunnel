@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# shellcheck source=/dev/null
+. "$(dirname "$0")/_log"
+case "$1" in
+  -T) printf '%s\n' "${MOCK_SSHD_T_OUTPUT:-port 22}" ;;
+  -t) [[ -n ${MOCK_SSHD_FAIL:-} ]] && exit 255 ;;
+esac
+exit 0

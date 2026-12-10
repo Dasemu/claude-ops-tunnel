@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# shellcheck source=/dev/null
+. "$(dirname "$0")/_log"
+user="${*: -1}"
+echo "${user}" >>"${MOCK_STATE:?}/users"
+mkdir -p "${CLAUDE_OPS_ROOT:?}/home/${user}"
